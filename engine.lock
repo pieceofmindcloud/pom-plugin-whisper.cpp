@@ -1,0 +1,8 @@
+# The engine source this plugin builds: the fork, its integration branch and
+# the exact commit. scripts/build-runtime.sh checks out this commit and records
+# it in build/runtime/RUNTIME.json; move the commit forward on purpose, in a
+# commit of its own ("engine.lock: <what the new engine commit brings>").
+ENGINE_REPOSITORY=https://github.com/ggml-org/whisper.cpp.git
+ENGINE_UPSTREAM=https://github.com/ggml-org/whisper.cpp
+ENGINE_BRANCH=master
+ENGINE_COMMIT=96ec4d9823e9d0211944172da35f9f29134af990

@@ -1,0 +1,17 @@
+# Project agent memory
+
+- POM plugin `whisper` (`pom-plugin-whisper.cpp`, MIT): speech to text with the official whisper.cpp pinned in `engine.lock` (no fork until one is needed). Service `kind: "audio"` and the `audio.*` contract (not the LLM `engine.*`): `docs/IMPLEMENTATION.md` section 2 is the authority until the POM implements its side (phases F2-F5 of `docs/PLAN.md`). Scaffolded from the POM skills `creating-pom-plugins` + `pom-inference-engine`; the plugin contract lives in the POM repository (`docs/subsystems/plugins-ui.md`).
+- One supervised `whisper-server` per audio deployment (`src/audio.rs`, manager thread, own process group, `run/<deploy_id>.pid`, shared `run/engine.log`, `served.json` re-served at start, 3 restarts); one loopback bridge with a token (`src/bridge.rs`, `POST /pom/transcribe`, audio bytes as body, NDJSON `seg`/`done`/`error`). whisper-server v1.9.6 has no `/health` and loads the model before listening, so `GET /` = loaded; it decodes WAV/MP3/FLAC/Ogg Vorbis itself (miniaudio), the bridge refuses other formats by magic bytes; always send `language` (the server's default is `en`).
+- The Cargo package is `pom-plugin-whisper-cpp` (a `.` is not allowed), so the library is `libpom_plugin_whisper_cpp.so`; release artifacts keep `pom-plugin-whisper.cpp-*`.
+- Runtime: `scripts/build-runtime.sh` (`WHISPER_BACKEND`, `CUDA_ARCHITECTURES=120` for a quick dev build; CUDA static, NCCL off). End-to-end check: `scripts/verify-audio-plugin.py` with the real `pom-plugin-host` and a `ggml-*.bin`. Ksia has no host Rust toolchain: run cargo inside the `pom-dev-tools:local` image.
+- `src/abi.rs` is the C ABI v1 boundary (entry `pom_whisper_plugin_v1` in `src/lib.rs`); keep domain code out of it. `src/lib.rs` dispatches `host.*`, `ui.*`, `rpc.*` and `peer.*` operations; `src/context.rs` reads `host.configure`.
+- `query` must answer at once: the node waits 3 s and one slow call blocks every other. Slow work (downloads, child processes, indexing) runs on a thread the plugin owns.
+- The plugin host speaks IPC over its own stdin/stdout: any child process gets `Stdio::null()` for stdin and a log file for its output, never the inherited streams.
+- Secrets (`gateway.api_key`, `host_api.token`, upstream tokens) never appear in `rpc.*` replies, `host.services`, logs or screens.
+- `ui/manifest.json` is the `pom-plugin-ui/v1` screen contract; `release/manifest.json` is the release contract (ABI, feature set, preferences). `ui/src/host/runtime.ts` and `ui/src/host/ready.ts` are the only files that read `__POM_HOST__`. CSS classes use the `pb-` prefix, which `ui/build.mjs` renames to the plugin code.
+- `scripts/build-ui.sh` generates the ignored `ui/dist/`; `scripts/package.sh` builds an installable artifact and the per-platform GitHub manifest. The POM local rebuild runs `development.rebuild` with the source read-only (`scripts/dev-ui.sh` writes to `POM_PLUGIN_OUT_DIR`).
+- Verify with `scripts/build-ui.sh && POM_UI_REQUIRE_DIST=1 cargo test --locked && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && tests/test_ci_plan.sh`.
+
+## Maintaining this file
+
+Keep this file for knowledge useful to almost every future agent session in this project. Do not repeat what the codebase already shows; point to the authoritative file or command instead. Prefer rewriting or pruning existing entries over appending new ones. When updating this file, preserve this bar for all agents and keep entries concise.

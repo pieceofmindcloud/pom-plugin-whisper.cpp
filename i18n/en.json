@@ -1,0 +1,20 @@
+{
+  "main.title": "Whisper",
+  "main.subtitle": "Speech to text with whisper.cpp on this machine.",
+  "main.loading": "Asking Whisper...",
+  "main.runtime": "Runtime",
+  "main.installed": "installed",
+  "main.missing": "not installed",
+  "main.inFlight": "Transcriptions in progress",
+  "main.deployments": "Audio models served",
+  "main.noDeployments": "No audio model is served on this machine.",
+  "main.name": "Name",
+  "main.file": "File",
+  "main.state": "State",
+  "main.gpus": "GPUs",
+  "main.log": "Whisper log",
+  "main.none": "none",
+  "state.loading": "loading",
+  "state.ready": "ready",
+  "state.error": "error"
+}

@@ -1,0 +1,20 @@
+{
+  "main.title": "Whisper",
+  "main.subtitle": "Transcrição de áudio com whisper.cpp nesta máquina.",
+  "main.loading": "Consultando o Whisper...",
+  "main.runtime": "Runtime",
+  "main.installed": "instalado",
+  "main.missing": "não instalado",
+  "main.inFlight": "Transcrições em andamento",
+  "main.deployments": "Modelos de áudio servidos",
+  "main.noDeployments": "Nenhum modelo de áudio servido nesta máquina.",
+  "main.name": "Nome",
+  "main.file": "Arquivo",
+  "main.state": "Estado",
+  "main.gpus": "GPUs",
+  "main.log": "Log do Whisper",
+  "main.none": "nenhum",
+  "state.loading": "carregando",
+  "state.ready": "pronto",
+  "state.error": "erro"
+}

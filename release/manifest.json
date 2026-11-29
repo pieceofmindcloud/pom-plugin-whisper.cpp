@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "plugin_code": "whisper",
+  "plugin_abi": 1,
+  "feature_set": [
+    "whisper.core"
+  ],
+  "sandbox": {
+    "network": "loopback",
+    "listen": "loopback",
+    "gpu": true
+  }
+}
