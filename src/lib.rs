@@ -113,7 +113,7 @@ impl Plugin {
             // `audio.*` come from this node's POM process only, through the
             // local plugin host: no other machine and no browser reaches them.
             "audio.serve" => {
-                let serve = audio::ServeRequest::from_json(&request["params"])
+                let serve = audio::ServeRequest::from_json(audio_args(request))
                     .and_then(|serve| self.audio()?.serve(serve));
                 Ok(match serve {
                     Ok(()) => json!({"status": "accepted"}),
@@ -121,14 +121,14 @@ impl Plugin {
                 })
             }
             "audio.release" => {
-                let deploy_id = request["params"]["deploy_id"].as_str().unwrap_or_default();
+                let deploy_id = audio_args(request)["deploy_id"].as_str().unwrap_or_default();
                 self.audio()?.release(deploy_id)?;
                 Ok(json!({"status": "accepted"}))
             }
             "audio.status" => Ok(self.audio()?.status_json()),
             "audio.upstream" => Ok(self
                 .audio()?
-                .upstream_json(request["params"]["deploy_id"].as_str())),
+                .upstream_json(audio_args(request)["deploy_id"].as_str())),
             "ui.manifest" => ui_manifest(),
             "ui.asset" => {
                 let path = request["path"].as_str().ok_or("asset path is missing")?;
@@ -319,6 +319,17 @@ fn encode_base64(bytes: &[u8]) -> String {
     output
 }
 
+/// The fields of an `audio.*` operation. The POM sends them at the top level
+/// of the request, beside `operation` (the same shape imagestudio reads);
+/// a `params` object is still read for callers of the first contract.
+fn audio_args(request: &Value) -> &Value {
+    if request["params"].is_object() {
+        &request["params"]
+    } else {
+        request
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,6 +444,12 @@ mod tests {
         assert!(plugin.query(&json!({"operation": "audio.status"})).is_err());
         let refused = plugin
             .query(&json!({"operation": "audio.serve", "params": {"deploy_id": "d"}}))
+            .unwrap();
+        assert_eq!(refused["status"], "refused");
+        assert!(refused["error"].as_str().unwrap().contains("model_path"));
+        // The POM's shape: the fields beside `operation`, no `params`.
+        let refused = plugin
+            .query(&json!({"operation": "audio.serve", "deploy_id": "aud-1"}))
             .unwrap();
         assert_eq!(refused["status"], "refused");
         assert!(refused["error"].as_str().unwrap().contains("model_path"));

@@ -37,10 +37,10 @@ Só o nó local chama, pelo plugin host.
 
 | Operação | Pedido | Resposta |
 |---|---|---|
-| `audio.serve` | `params`: `deploy_id` (`[A-Za-z0-9_.-]{1,64}`), `name`, `model_path` (absoluto), `gpus`, `gpu_devices` (`{index, vendor, ordinal, ...}`), `settings` | `{"status": "accepted"}` na hora (o load roda na thread do plugin) ou `{"status": "refused", "error"}` (mesma forma do imagestudio) |
-| `audio.release` | `params`: `deploy_id` | `{"status": "accepted"}`; para o servidor e libera GPU/RAM |
+| `audio.serve` | no nível da requisição, ao lado de `operation` (`params` ainda aceito): `deploy_id` (`[A-Za-z0-9_.-]{1,64}`), `name`, `model_path` (absoluto), `gpus`, `gpu_devices` (`{index, vendor, ordinal, ...}`), `settings` | `{"status": "accepted"}` na hora (o load roda na thread do plugin) ou `{"status": "refused", "error"}` (mesma forma do imagestudio) |
+| `audio.release` | `deploy_id` no nível da requisição | `{"status": "accepted"}`; para o servidor e libera GPU/RAM |
 | `audio.status` | - | `{runtime: {ready, version}, in_flight, deployments: [{deploy_id, name, state: loading|ready|error, detail, model_path, in_flight, seconds_in_state}]}` |
-| `audio.upstream` | `params.deploy_id` opcional | sem id: `{status: "ready", port, token}` da ponte; com id: o mesmo só se aquele deployment estiver `ready`, senão `{status: "starting"}` ou `{status: "error", error}` |
+| `audio.upstream` | `deploy_id` opcional no nível da requisição | sem id: `{status: "ready", port, token}` da ponte; com id: o mesmo só se aquele deployment estiver `ready`, senão `{status: "starting"}` ou `{status: "error", error}` |
 
 Os deployments servidos ficam em `<dir do plugin>/served.json` e voltam
 sozinhos quando o plugin host reinicia.
