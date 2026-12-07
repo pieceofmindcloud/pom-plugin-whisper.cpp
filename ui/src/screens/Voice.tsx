@@ -42,6 +42,8 @@ export function Voice() {
   const [models, setModels] = useState<string[]>([]);
   const [plugins, setPlugins] = useState<PluginTarget[]>([]);
   const [state, setState] = useState<VoiceState>("off");
+  /** A listener is running (its state may be `error` while it retries). */
+  const [running, setRunning] = useState(false);
   const [detail, setDetail] = useState<string>("");
   const [last, setLast] = useState<Command | null>(null);
   const [delivery, setDelivery] = useState<Delivery>({});
@@ -99,6 +101,9 @@ export function Voice() {
     if (listener.current) {
       listener.current.stop();
       listener.current = null;
+      setRunning(false);
+      setState("off");
+      setDetail("");
       return;
     }
     if (!saved) await save();
@@ -112,10 +117,15 @@ export function Voice() {
       (command) => void deliver(command),
     );
     listener.current = next;
+    setRunning(true);
     try {
       await next.start();
     } catch (e) {
+      // The microphone never opened: nothing is listening, so the button
+      // offers to start again instead of a stop that would retry the start.
+      next.stop();
       listener.current = null;
+      setRunning(false);
       setState("error");
       setDetail(e instanceof Error ? e.message : String(e));
     }
@@ -149,7 +159,7 @@ export function Voice() {
   }
   const chosen = plugins.find((p) => p.code === config.target.code);
   const tool = chosen?.tools.find((x) => x.name === config.target.tool);
-  const listening = state !== "off";
+  const listening = running;
 
   return (
     <Panel>
