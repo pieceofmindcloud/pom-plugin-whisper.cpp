@@ -10,6 +10,28 @@ deployment and exposes a token-protected bridge to the node. MIT licensed.
 - whisper.cpp is the official repository, pinned in `engine.lock` at one of its
   numbered builds (`ENGINE_RELEASE`, a `b####` release, which carries binaries).
 
+## Voice commands
+
+The screen's "Voice commands" panel listens on the browser's microphone. While
+someone speaks it transcribes ~2.5 s windows on a Whisper deployment of the
+network and looks for a wake word (any word or phrase, `ui/src/voice/wake.ts`:
+normalized, with a small edit distance set by the sensitivity). Once heard it
+records the command until a silence, transcribes it and sends the text to:
+
+- the POM Chat, as a turn or into the message box, optionally addressed to a
+  plugin (`@harness ...`), through the host SDK's `chat.send`;
+- another plugin as an event, `plugin.message` of type `whisper.transcript`
+  with `{text, wake_word, language, duration, at}` (`host_api` `/message`);
+- another plugin's MCP tool, with the text in the argument chosen
+  (`host_api` `/tools/call`).
+
+"Record my wake word" enrolls the speaker: three takes of the first wake word,
+each transcribed, and the spellings Whisper produced for that voice become
+accepted variants. No audio is kept anywhere; the settings live in
+`<plugin dir>/voice.json` (`src/voice.rs`). Needs POM host SDK version 11
+(`audio`, `chat`) and an audio deployment; the microphone needs HTTPS or
+localhost.
+
 ## The runtime (`whisper-server`)
 
 A release library pins its runtimes by URL, size and SHA-256 (`build.rs`,
@@ -38,6 +60,8 @@ source (or `POM_WHISPER_RUNTIME_DIR`) and downloads nothing.
 | `src/audio.rs` | the audio deployments: one supervised `whisper-server` each, `served.json`, service and status |
 | `src/bridge.rs` | loopback `POST /pom/transcribe` (audio body, NDJSON segments) |
 | `src/launch.rs` | runtime lookup and the `whisper-server` command line, GPU pinning |
+| `src/voice.rs` | voice commands: settings (`voice.json`), targets (plugins and their MCP tools), delivery over `host_api` |
+| `ui/src/voice/` | microphone capture and WAV (`audio.ts`), wake word matching (`wake.ts`), the listening loop and enrollment takes (`listener.ts`) |
 | `src/settings.rs` | deployment settings (threads, flash attention, beam size, GPU) |
 | `src/http.rs` | minimal loopback HTTP/1.1 |
 | `src/runtime.rs` | the pinned runtime of a release: download, SHA-256 check, unpack, GPU or CPU flavor |

@@ -74,3 +74,17 @@
   color: var(--red, #c33);
   font-size: 0.75rem;
 }
+
+/* Voice commands */
+.pb-page .pb-form { display: flex; flex-direction: column; gap: 0.9rem; padding: 0 1rem 1rem; }
+.pb-page .pb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.75rem; }
+.pb-page .pb-field { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; }
+.pb-page .pb-field > span { color: var(--fg, inherit); font-weight: 500; }
+.pb-page .pb-field small, .pb-page .pb-form > small { color: var(--muted); font-size: 0.75rem; }
+.pb-page .pb-input { height: 2.1rem; padding: 0 0.6rem; border-radius: 0.4rem; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; }
+.pb-page .pb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.pb-page .pb-check { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; }
+.pb-page .pb-note { margin: 0; color: var(--muted); font-size: 0.85rem; }
+.pb-page .pb-list { margin: 0; padding-left: 1.2rem; font-size: 0.8rem; color: var(--muted); }
+.pb-page .pb-quote { margin: 0; padding: 0.5rem 0.75rem; border-left: 3px solid var(--line); font-size: 0.9rem; }
+.pb-page .pb-muted { color: var(--muted); }
