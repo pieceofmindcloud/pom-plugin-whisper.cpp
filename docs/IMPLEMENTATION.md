@@ -128,7 +128,19 @@ entra um decodificador Opus depois.
    `pom-cluster-config/scripts/clone-repos.sh` só junto da F2 (quando o POM
    souber usar o serviço).
 
-## 6. Pendente para a F2+ (anotado aqui para não perder)
+## 6. F2+ no POM (2026-12-07)
+
+Entregue no POM (`crates/node/src/audio.rs`, `docs/subsystems/audio.md`): o
+serviço `audio`, o catálogo `ggml-*.bin` pelo cabeçalho, `audio_deployments`,
+`audio.serve/release` com restauração, a rota interna assinada até a ponte,
+`/v1/audio/transcriptions|translations|models` e o anexo de áudio no Chat.
+Ainda pendente:
+
+- quota por `done.duration` e registro no log de requisições;
+- árbitro de GPU;
+- ferramenta de transcrição para o LLM e gravação no navegador;
+
+Notas originais:
 
 - POM: aceitar `kind: "audio"` em `plugin_services.rs`, catálogo
   `ggml-*.bin`, `audio_deployments`, chamar `audio.serve/release`, rota

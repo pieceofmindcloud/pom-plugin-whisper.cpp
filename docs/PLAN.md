@@ -137,6 +137,18 @@ em `feature/*` neutras a partir de `upstream/master`.
 | F5 | HIP/ROCm, Vulkan, Metal (+Core ML), pacotes por plataforma, release no license server | build e transcrição em AMD e macOS |
 | F6 (opcional) | streaming/tempo real (microfone, `stream`), diarização, VAD | — |
 
+### Estado (2026-12-07)
+
+| Fase | Estado |
+|---|---|
+| F0, F1 | feitas (plugin) |
+| F2 | feita no POM: `kind: "audio"` (`plugin_services::AudioModel`), catálogo por cabeçalho, `audio_deployments`, `audio.serve/release`, aba "Modelo de áudio" no Deploy e linhas na tela de implantações |
+| F3 | feita no POM: `/v1/audio/transcriptions`, `/v1/audio/translations`, `/v1/audio/models`, escolha de réplica por `in_flight`, rota interna assinada. Quota por segundo de áudio ainda **não** (só log) |
+| F4 | parcial: anexo de áudio no Chat vira texto. Falta a ferramenta de transcrição para o LLM e a gravação pelo microfone (WebM/Opus) |
+| F5 | pendente: builds HIP/Vulkan/Metal e release no license server exigem as máquinas e as credenciais |
+
+O contrato do lado do POM está em `docs/subsystems/audio.md` do repositório do POM.
+
 ## 7. Decisões (2026-11-29)
 
 1. whisper.cpp oficial pinado; fork só quando houver necessidade.
