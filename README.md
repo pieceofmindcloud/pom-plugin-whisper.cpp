@@ -7,7 +7,49 @@ deployment and exposes a token-protected bridge to the node. MIT licensed.
 
 - Plan: `docs/PLAN.md`. Implementation and the `audio.*` contract:
   `docs/IMPLEMENTATION.md`.
-- whisper.cpp is the official repository, pinned in `engine.lock`.
+- whisper.cpp is the official repository, pinned in `engine.lock` at one of its
+  numbered builds (`ENGINE_RELEASE`, a `b####` release, which carries binaries).
+
+## Voice commands
+
+The screen's "Voice commands" panel listens on the browser's microphone. While
+someone speaks it transcribes ~2.5 s windows on a Whisper deployment of the
+network and looks for a wake word (any word or phrase, `ui/src/voice/wake.ts`:
+normalized, with a small edit distance set by the sensitivity). Once heard it
+records the command until a silence, transcribes it and sends the text to:
+
+- the POM Chat, as a turn or into the message box, optionally addressed to a
+  plugin (`@harness ...`), through the host SDK's `chat.send`;
+- another plugin as an event, `plugin.message` of type `whisper.transcript`
+  with `{text, wake_word, language, duration, at}` (`host_api` `/message`);
+- another plugin's MCP tool, with the text in the argument chosen
+  (`host_api` `/tools/call`).
+
+"Record my wake word" enrolls the speaker: three takes of the first wake word,
+each transcribed, and the spellings Whisper produced for that voice become
+accepted variants. No audio is kept anywhere; the settings live in
+`<plugin dir>/voice.json` (`src/voice.rs`). Needs POM host SDK version 11
+(`audio`, `chat`) and an audio deployment; the microphone needs HTTPS or
+localhost.
+
+## The runtime (`whisper-server`)
+
+A release library pins its runtimes by URL, size and SHA-256 (`build.rs`,
+`src/runtime.rs`) and the node downloads and verifies the one it needs on first
+use: the GPU one where an NVIDIA driver is present, else the CPU one. Linux and
+Windows today; macOS later.
+
+| Runtime | Source |
+|---|---|
+| Linux CPU, Windows CPU, Windows CUDA (12.4) | the official whisper.cpp binaries of `ENGINE_RELEASE`, verified by GitHub's digest and repackaged (`scripts/fetch-official-runtime.sh`) |
+| Linux CUDA | no official binary: built from `ENGINE_COMMIT` (`scripts/build-runtime.sh --archive`, NVIDIA's devel image, Turing to Blackwell) |
+
+Workflows: `engine-update.yml` (daily) opens a pull request when whisper.cpp
+publishes a newer numbered build; merging it runs `runtime.yml`, which
+publishes the four runtimes to the rolling release `whisper-runtime`;
+`publish-release.yml` packages the plugin pinned to them and attaches them to
+the release. A development node keeps reading `build/runtime` of the mounted
+source (or `POM_WHISPER_RUNTIME_DIR`) and downloads nothing.
 
 ## Layout
 
@@ -18,9 +60,13 @@ deployment and exposes a token-protected bridge to the node. MIT licensed.
 | `src/audio.rs` | the audio deployments: one supervised `whisper-server` each, `served.json`, service and status |
 | `src/bridge.rs` | loopback `POST /pom/transcribe` (audio body, NDJSON segments) |
 | `src/launch.rs` | runtime lookup and the `whisper-server` command line, GPU pinning |
+| `src/voice.rs` | voice commands: settings (`voice.json`), targets (plugins and their MCP tools), delivery over `host_api` |
+| `ui/src/voice/` | microphone capture and WAV (`audio.ts`), wake word matching (`wake.ts`), the listening loop and enrollment takes (`listener.ts`) |
 | `src/settings.rs` | deployment settings (threads, flash attention, beam size, GPU) |
 | `src/http.rs` | minimal loopback HTTP/1.1 |
-| `scripts/build-runtime.sh` | builds `whisper-server` into `build/runtime` (`WHISPER_BACKEND=cuda|hip|vulkan|metal|cpu`) |
+| `src/runtime.rs` | the pinned runtime of a release: download, SHA-256 check, unpack, GPU or CPU flavor |
+| `scripts/build-runtime.sh` | builds `whisper-server` into `build/runtime` (`WHISPER_BACKEND=cuda|hip|vulkan|metal|cpu`), `--archive` for a release asset |
+| `scripts/fetch-official-runtime.sh` | repackages an official whisper.cpp binary as a runtime asset |
 | `scripts/verify-audio-plugin.py` | drives the built library through the real `pom-plugin-host`: serve a real model, transcribe, refusals, release |
 | `ui/`, `i18n/` | the status screen |
 

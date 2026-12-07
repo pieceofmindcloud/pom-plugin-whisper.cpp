@@ -1,8 +1,12 @@
-# The engine source this plugin builds: the fork, its integration branch and
-# the exact commit. scripts/build-runtime.sh checks out this commit and records
-# it in build/runtime/RUNTIME.json; move the commit forward on purpose, in a
-# commit of its own ("engine.lock: <what the new engine commit brings>").
+# The engine this plugin runs: the official whisper.cpp, at one of its
+# numbered builds (the b#### releases carry the binaries; a vX.Y.Z tag has
+# none). scripts/fetch-official-runtime.sh repackages that release's own
+# binaries (Linux CPU, Windows CPU and CUDA); scripts/build-runtime.sh builds
+# its commit where there is no official binary (Linux CUDA). Move both forward
+# together, in a commit of their own: engine-update.yml opens that pull
+# request when whisper.cpp publishes a newer build.
 ENGINE_REPOSITORY=https://github.com/ggml-org/whisper.cpp.git
 ENGINE_UPSTREAM=https://github.com/ggml-org/whisper.cpp
 ENGINE_BRANCH=master
-ENGINE_COMMIT=96ec4d9823e9d0211944172da35f9f29134af990
+ENGINE_RELEASE=b5907
+ENGINE_COMMIT=5eaee0cc9024eb9e9a99469199920c8b7f5cb9ec

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { hostTerminal, rpc, ui, usePluginI18n } from "../host/runtime";
 import { useScreenReady } from "../host/ready";
+import { Voice } from "./Voice";
 
 type State = "loading" | "ready" | "error";
 
@@ -25,10 +26,10 @@ type AudioStatus = {
   log?: string[];
 };
 
-const TONE: Record<State, "aqua" | "amber" | "red"> = {
+const TONE: Record<State, "aqua" | "amber" | "rose"> = {
   loading: "amber",
   ready: "aqua",
-  error: "red",
+  error: "rose",
 };
 
 /** How often the screen asks again while it is open. */
@@ -115,6 +116,7 @@ export function Main() {
               </table>
             )}
           </Panel>
+          <Voice />
           {status.log ? <ServerLog lines={status.log} /> : null}
         </>
       )}

@@ -28,13 +28,19 @@ pub struct Launch {
 
 /// What a usable runtime directory holds.
 pub fn is_runtime(dir: &Path) -> bool {
-    dir.join("bin/server").is_file()
+    server_program(dir).is_file()
 }
 
-/// The runtime, first match wins: the operator's directory, then the
-/// `build/runtime` of the source this library was built from (the POM's
-/// development rebuild compiles the mounted source), then the plugin
-/// directory's copy.
+/// The server inside a runtime, with the platform's suffix (`.exe` on Windows).
+pub fn server_program(runtime: &Path) -> PathBuf {
+    runtime.join(format!("bin/server{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// A runtime that needs no download, first match wins: the operator's
+/// directory, then the `build/runtime` of the source this library was built
+/// from (the POM's development rebuild compiles the mounted source), then a
+/// copy placed by hand in the plugin directory. A release build then
+/// downloads the runtime it pins (`runtime.rs`).
 pub fn find_runtime(plugin_dir: &Path) -> Option<PathBuf> {
     let candidates = [
         std::env::var_os(RUNTIME_ENV).map(PathBuf::from),
@@ -116,7 +122,7 @@ pub fn command(runtime: &Path, request: &ServeRequest, port: u16) -> Launch {
         env.push((name.into(), value));
     }
     Launch {
-        program: runtime.join("bin/server"),
+        program: server_program(runtime),
         args,
         env,
         health_path: "/".into(),

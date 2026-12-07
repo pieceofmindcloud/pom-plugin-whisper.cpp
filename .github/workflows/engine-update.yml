@@ -1,0 +1,60 @@
+name: Follow whisper.cpp releases
+
+# Once a day: when ggml-org/whisper.cpp publishes a newer numbered build (a
+# b#### release carrying the binaries) than the one engine.lock pins, opens a
+# pull request moving ENGINE_RELEASE and ENGINE_COMMIT to it. Merging it builds the runtimes (runtime.yml); the next plugin
+# release (publish-release.yml) pins them. Nothing reaches a node unreviewed.
+#
+# Needs "Allow GitHub Actions to create and approve pull requests" in the
+# repository's Actions settings.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Newest whisper.cpp release
+        id: latest
+        run: |
+          source engine.lock
+          # the newest release that carries the Linux and Windows binaries
+          tag="$(gh api 'repos/ggml-org/whisper.cpp/releases?per_page=30' \
+            --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == "whisper-bin-ubuntu-x64.tar.gz"))][0].tag_name')"
+          [[ -n "$tag" && "$tag" != null ]] || { echo 'no release with binaries found'; exit 1; }
+          commit="$(gh api "repos/ggml-org/whisper.cpp/commits/$tag" -q .sha)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          if [[ "$tag" == "$ENGINE_RELEASE" ]]; then
+            echo "engine.lock already pins $tag"; echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Open the pull request
+        if: ${{ steps.latest.outputs.changed == 'true' }}
+        run: |
+          branch="engine/${TAG}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists"; exit 0
+          fi
+          sed -i -e "s/^ENGINE_COMMIT=.*/ENGINE_COMMIT=${COMMIT}/" -e "s/^ENGINE_RELEASE=.*/ENGINE_RELEASE=${TAG}/" engine.lock
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -am "engine.lock: whisper.cpp ${TAG}"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "engine.lock: whisper.cpp ${TAG}" \
+            --body "whisper.cpp ${TAG} (https://github.com/ggml-org/whisper.cpp/releases/tag/${TAG}). Merging builds the runtimes (runtime.yml); check the server's options in src/launch.rs against the release notes."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.latest.outputs.tag }}
+          COMMIT: ${{ steps.latest.outputs.commit }}

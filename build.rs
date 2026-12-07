@@ -34,7 +34,50 @@ fn ui_dist(root: &Path) -> PathBuf {
         .unwrap_or_else(|| root.join("ui/dist"))
 }
 
+/// The runtimes a release pins (`scripts/package.sh` exports
+/// `WHISPER_RUNTIME_*` for the GPU one and `WHISPER_RUNTIME_CPU_*` for the CPU
+/// one); a development build pins none.
+fn runtime_release() -> String {
+    let mut out = String::new();
+    for (prefix, constant) in [
+        ("WHISPER_RUNTIME", "RUNTIME"),
+        ("WHISPER_RUNTIME_CPU", "RUNTIME_CPU"),
+    ] {
+        for key in ["URL", "SHA256", "SIZE"] {
+            println!("cargo:rerun-if-env-changed={prefix}_{key}");
+        }
+        let read = |key: &str| {
+            env::var(format!("{prefix}_{key}"))
+                .ok()
+                .filter(|v| !v.is_empty())
+        };
+        let url = read("URL").unwrap_or_default();
+        let sha = read("SHA256").unwrap_or_default();
+        let size: u64 = read("SIZE")
+            .map(|value| value.parse().expect("the runtime SIZE must be a number"))
+            .unwrap_or(0);
+        if !url.is_empty() {
+            assert!(url.starts_with("https://"), "{prefix}_URL must be https");
+            assert!(
+                sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{prefix}_SHA256 must be a SHA-256 hex digest"
+            );
+            assert!(size > 0, "{prefix}_SIZE is required with the URL");
+        }
+        out.push_str(&format!(
+            "pub static {constant}_URL: &str = {url:?};\npub static {constant}_SHA256: &str = {sha:?};\npub static {constant}_SIZE: u64 = {size};\n"
+        ));
+    }
+    out
+}
+
 fn main() {
+    let out_dir = env::var("OUT_DIR").expect("output directory");
+    fs::write(
+        Path::new(&out_dir).join("runtime_release.rs"),
+        runtime_release(),
+    )
+    .expect("write the runtime pin");
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest directory"));
     let dist = ui_dist(&root);
     println!("cargo:rerun-if-env-changed=POM_UI_REQUIRE_DIST");

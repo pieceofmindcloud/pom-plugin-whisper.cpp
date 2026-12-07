@@ -21,7 +21,9 @@ mod bridge;
 mod context;
 mod http;
 pub mod launch;
+pub mod runtime;
 mod settings;
+mod voice;
 
 use context::Context;
 use serde_json::{json, Value};
@@ -54,6 +56,7 @@ pub struct Plugin {
     context: RwLock<Context>,
     events: RwLock<VecDeque<Value>>,
     ingested: RwLock<u64>,
+    deliveries: voice::Deliveries,
 }
 
 impl Plugin {
@@ -68,6 +71,7 @@ impl Plugin {
             context: RwLock::new(Context::default()),
             events: RwLock::new(VecDeque::new()),
             ingested: RwLock::new(0),
+            deliveries: voice::Deliveries::default(),
         })
     }
 
@@ -165,6 +169,43 @@ impl Plugin {
                     Ok(audio) => Ok(json!({"lines": audio.log_tail(lines)})),
                     Err(error) => Ok(json!({"lines": [format!("Whisper unavailable: {error}")]})),
                 }
+            }
+            // Voice commands (`src/voice.rs`): the settings, where a
+            // transcript may go, and its delivery to another plugin.
+            "rpc.voice.config" => {
+                let base = plugin_directory()?;
+                let config = match request["params"].get("config") {
+                    Some(config) => voice::save(&base, config)?,
+                    None => voice::load(&base),
+                };
+                Ok(json!({"config": config, "last_delivery": self.deliveries.last()}))
+            }
+            "rpc.voice.targets" => {
+                let api = self
+                    .context
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .host_api
+                    .clone();
+                Ok(voice::targets(api.as_ref()))
+            }
+            "rpc.voice.deliver" => {
+                let config = voice::load(&plugin_directory()?);
+                let api = self
+                    .context
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .host_api
+                    .clone();
+                Ok(
+                    match self
+                        .deliveries
+                        .send(api, &config, &request["params"]["transcript"])
+                    {
+                        Ok(()) => json!({"status": "sending"}),
+                        Err(error) => json!({"error": error}),
+                    },
+                )
             }
             "rpc.events.clear" => {
                 if let Err(refusal) = require_admin(request) {

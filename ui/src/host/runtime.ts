@@ -95,7 +95,16 @@ type ScopedApi = {
   };
   rpc?: <T = unknown>(op: string, params?: unknown) => Promise<T>;
   loader?: HostLoader;
+  /** Host version 11: the network's speech-to-text models. */
+  audio?: {
+    models: () => Promise<string[]>;
+    transcribe: (file: Blob, options: { model: string; language?: string }) => Promise<Transcript>;
+  };
+  /** Host version 11: text handed to the POM Chat. */
+  chat?: { send: (text: string, options?: { submit?: boolean }) => void };
 };
+
+export type Transcript = { text: string; language: string; duration: number };
 
 type LoaderText = { title?: string; message?: string };
 
@@ -298,4 +307,30 @@ export const loader: HostLoader = {
 /** "Try again" on the loader's error. Returns the unsubscribe function. */
 export function onLoaderRetry(handler: () => void): () => void {
   return onPomEvent("loader.retry", () => handler());
+}
+
+/** The network's ready audio models (host version 11), or an error on an older POM. */
+export function audioModels(): Promise<string[]> {
+  const api = scoped();
+  if (typeof api?.audio?.models !== "function") {
+    return Promise.reject(new Error("this POM version cannot transcribe for plugins (needs host version 11)"));
+  }
+  return api.audio.models();
+}
+
+/** Transcribes `file` on one of the network's audio models (host version 11). */
+export function transcribe(file: Blob, model: string, language = ""): Promise<Transcript> {
+  const api = scoped();
+  if (typeof api?.audio?.transcribe !== "function") {
+    return Promise.reject(new Error("this POM version cannot transcribe for plugins (needs host version 11)"));
+  }
+  return api.audio.transcribe(file, { model, language: language || undefined });
+}
+
+/** Hands `text` to the POM Chat (host version 11): a turn, or the composer. False on an older POM. */
+export function chatSend(text: string, submit = true): boolean {
+  const api = scoped();
+  if (typeof api?.chat?.send !== "function") return false;
+  api.chat.send(text, { submit });
+  return true;
 }

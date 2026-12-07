@@ -1,0 +1,196 @@
+name: Build Whisper runtime
+
+# The whisper-server runtimes of the whisper.cpp build engine.lock pins:
+#   linux-x86_64    CPU   official binary, repackaged (fetch-official-runtime.sh)
+#   windows-x86_64  CPU   official binary, repackaged
+#   windows-x86_64  CUDA  official binary, repackaged (CUDA 12.4)
+#   linux-x86_64    CUDA  no official binary: built from the same commit
+#                         (build-runtime.sh), in NVIDIA's devel image
+# (macOS comes later.) They are published to the release `whisper-runtime`,
+# replacing the previous ones, where the plugin release (publish-release.yml)
+# takes them without compiling anything.
+#
+# A runtime whose key (the pinned build, and for Linux CUDA the build script
+# and CUDA architectures) matches the one already published is skipped;
+# "force" rebuilds it. Merging an engine.lock bump (engine-update.yml) builds them.
+on:
+  push:
+    branches: [main]
+    paths:
+      - engine.lock
+      - scripts/build-runtime.sh
+      - scripts/fetch-official-runtime.sh
+      - .github/workflows/runtime.yml
+  workflow_dispatch:
+    inputs:
+      backends:
+        description: 'Backends (comma separated): cuda-linux, cpu-linux, cuda-windows, cpu-windows'
+        type: string
+        default: 'cuda-linux,cpu-linux,cuda-windows,cpu-windows'
+      force:
+        description: 'Build even when whisper-runtime already has the same runtime'
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      backends:
+        type: string
+        default: 'cuda-linux,cpu-linux,cuda-windows,cpu-windows'
+      force:
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  # Turing to Blackwell.
+  CUDA_ARCHITECTURES: '75;80;86;89;90;100;120'
+  # glibc 2.35: runs on Ubuntu 22.04 and newer, and in the POM images.
+  CUDA_LINUX_IMAGE: 'nvidia/cuda:13.0.2-devel-ubuntu22.04'
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        shell: bash
+        run: |
+          source engine.lock
+          script="$(sha256sum scripts/build-runtime.sh | cut -c1-16)"
+          mkdir -p published
+          gh release download whisper-runtime --repo "$GITHUB_REPOSITORY" --dir published --pattern '*.key' 2>/dev/null || true
+          entries=()
+          add() { # name backend platform runner
+            [[ ",$BACKENDS," == *",$1,"* ]] || return 0
+            local asset="whisper-runtime-$2-$3.tar.gz" key
+            if [[ "$1" == cuda-linux ]]; then key="$ENGINE_COMMIT-$script-$CUDA_ARCHITECTURES"; else key="$ENGINE_RELEASE-official"; fi
+            if [[ "$FORCE" != true && "$(cat "published/$asset.key" 2>/dev/null)" == "$key" ]]; then
+              echo "$asset: up to date, not built"; return 0
+            fi
+            echo "$asset: whisper.cpp $ENGINE_RELEASE"
+            entries+=("$(jq -cn --arg name "$1" --arg backend "$2" --arg platform "$3" --arg runner "$4" \
+              --arg asset "$asset" --arg key "$key" \
+              '{name:$name, backend:$backend, platform:$platform, runner:$runner, asset:$asset, key:$key}')")
+          }
+          add cuda-linux   cuda linux-x86_64   ubuntu-24.04
+          add cpu-linux    cpu  linux-x86_64   ubuntu-24.04
+          add cuda-windows cuda windows-x86_64 ubuntu-24.04
+          add cpu-windows  cpu  windows-x86_64 ubuntu-24.04
+          if ((${#entries[@]})); then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "matrix=$(printf '%s\n' "${entries[@]}" | jq -cs '{include: .}')" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKENDS: ${{ inputs.backends || 'cuda-linux,cpu-linux,cuda-windows,cpu-windows' }}
+          FORCE: ${{ inputs.force && 'true' || 'false' }}
+
+  runtime:
+    name: Runtime ${{ matrix.name }}
+    needs: plan
+    if: ${{ needs.plan.outputs.build == 'true' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Free disk space
+        if: ${{ matrix.name == 'cuda-linux' }}
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # CUDA on Linux: built in NVIDIA's devel image (glibc 2.35), static.
+      - name: Build (CUDA, Linux)
+        if: ${{ matrix.name == 'cuda-linux' }}
+        run: |
+          docker run --rm -v "$PWD":/src -w /src -e CUDA_ARCHITECTURES -e WHISPER_BACKEND=cuda -e BUILD_JOBS=4 \
+            "$CUDA_LINUX_IMAGE" bash -c '
+              apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cmake git ca-certificates >/dev/null
+              git config --global --add safe.directory "*"
+              scripts/build-runtime.sh --archive
+              chown -R '"$(id -u):$(id -g)"' build dist-release'
+
+      # The official binaries of the pinned build, verified by their published digest.
+      - name: Repackage the official build
+        if: ${{ matrix.name != 'cuda-linux' }}
+        run: scripts/fetch-official-runtime.sh "${{ matrix.name }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Check and key
+        run: |
+          test -f "dist-release/${{ matrix.asset }}"
+          tar -xzOf "dist-release/${{ matrix.asset }}" runtime/RUNTIME.json
+          printf '%s' "${{ matrix.key }}" > "dist-release/${{ matrix.asset }}.key"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.name }}
+          path: |
+            dist-release/${{ matrix.asset }}
+            dist-release/${{ matrix.asset }}.key
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish to whisper-runtime
+    needs: [plan, runtime]
+    if: ${{ needs.plan.outputs.build == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The runtimes already published
+        run: |
+          mkdir -p runtimes
+          gh release download whisper-runtime --repo "$GITHUB_REPOSITORY" --dir runtimes --pattern '*.tar.gz' 2>/dev/null || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-*
+          path: built
+          merge-multiple: true
+      - name: Describe the runtimes
+        run: |
+          cp -f built/*.tar.gz runtimes/
+          for archive in runtimes/*.tar.gz; do
+            printf '%s\n' "$(basename "$archive")"
+            tar -xzOf "$archive" runtime/RUNTIME.json
+            printf 'sha256 %s\n\n' "$(sha256sum "$archive" | cut -d' ' -f1)"
+          done | tee RUNTIME.txt
+      # only what this run built is uploaded: the other runtimes stay as they are
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: whisper-runtime
+          name: Whisper runtime (latest build)
+          prerelease: true
+          make_latest: false
+          body_path: RUNTIME.txt
+          files: |
+            built/*
+            RUNTIME.txt

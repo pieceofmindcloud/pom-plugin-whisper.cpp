@@ -5,11 +5,18 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 platform=""
 version=""
 output="${root}/dist-release"
+repository="${WHISPER_PLUGIN_REPOSITORY:-pieceofmindcloud/pom-plugin-whisper.cpp}"
+# WHISPER_RUNTIME_ARCHIVE (GPU) and WHISPER_RUNTIME_CPU_ARCHIVE (CPU): runtime
+# archives built beforehand (scripts/build-runtime.sh --archive). Each is pinned
+# into the library by size and SHA-256, at the URL it gets in the release
+# v<version> of the repository, where it goes beside the library. Without them
+# the library pins no runtime (a node then needs one built by hand).
 
 usage() {
   printf '%s\n' \
     'Usage: scripts/package.sh --platform <linux-x86_64|macos-aarch64|windows-x86_64> --version <semver> [options]' \
-    '  --output <dir>   package directory (default: dist-release)'
+    '  --output <dir>   package directory (default: dist-release)' \
+    '  --repository <owner/name>  where the release and its runtime assets live'
 }
 
 die() {
@@ -22,6 +29,7 @@ while (($# > 0)); do
     --platform) (($# >= 2)) || die '--platform requires a value'; platform="$2"; shift 2 ;;
     --version) (($# >= 2)) || die '--version requires a value'; version="$2"; shift 2 ;;
     --output) (($# >= 2)) || die '--output requires a value'; output="$2"; shift 2 ;;
+    --repository) (($# >= 2)) || die '--repository requires a value'; repository="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -43,6 +51,22 @@ case "$platform" in
   windows-x86_64) os="windows"; arch="x86_64" ;;
   *) die "unsupported platform: $platform" ;;
 esac
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+runtime_assets=()
+pin_runtime() { # <prefix> <archive>
+  local prefix="$1" archive="$2"
+  [[ -n "$archive" ]] || return 0
+  [[ -f "$archive" ]] || die "no runtime archive at $archive"
+  export "${prefix}_SHA256=$(sha256_of "$archive")"
+  export "${prefix}_SIZE=$(wc -c < "$archive" | tr -d ' ')"
+  export "${prefix}_URL=https://github.com/${repository}/releases/download/v${version}/$(basename "$archive")"
+  runtime_assets+=("$archive")
+}
+pin_runtime WHISPER_RUNTIME "${WHISPER_RUNTIME_ARCHIVE:-}"
+pin_runtime WHISPER_RUNTIME_CPU "${WHISPER_RUNTIME_CPU_ARCHIVE:-}"
 
 build_output="$("$root/scripts/build.sh" --platform "$platform" --output "$output")"
 artifact="$(printf '%s\n' "$build_output" | sed -n 's/^artifact=//p')"
@@ -90,5 +114,9 @@ jq -n \
     size: $size
   }' > "$public_manifest" || die 'could not generate the GitHub release manifest'
 
+for asset in ${runtime_assets[@]+"${runtime_assets[@]}"}; do
+  [[ "$(cd "$(dirname "$asset")" && pwd -P)" == "$(cd "$output" && pwd -P)" ]] || cp -f "$asset" "$output/"
+  printf 'runtime_asset=%s\n' "$output/$(basename "$asset")"
+done
 printf 'artifact=%s\nmetadata=%s\npublic_manifest=%s\nsha256=%s\nsize=%s\nversion=%s\nplatform=%s\n' \
   "$artifact" "$metadata" "$public_manifest" "$sha256" "$size" "$version" "$platform"
