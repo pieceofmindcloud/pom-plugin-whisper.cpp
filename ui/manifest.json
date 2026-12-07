@@ -23,7 +23,9 @@
     ],
     "reference": []
   },
-  "menu": [],
+  "menu": [
+    {"id": "whisper", "label": {"en": "Whisper", "pt-BR": "Whisper"}, "icon": "blocks", "to": "/main"}
+  ],
   "routes": [
     {
       "path": "/main",
