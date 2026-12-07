@@ -154,6 +154,9 @@ pub struct Deployment {
 pub struct Snapshot {
     pub runtime: Option<PathBuf>,
     pub runtime_version: Option<String>,
+    /// The pinned runtime being downloaded (`downloading 42%`), or why the
+    /// download failed.
+    pub installing: Option<String>,
     pub deployments: BTreeMap<String, Deployment>,
 }
 
@@ -175,7 +178,8 @@ impl Snapshot {
     /// audio or text.
     pub fn status_json(&self, counts: &Counts) -> Value {
         json!({
-            "runtime": {"ready": self.runtime.is_some(), "version": self.runtime_version},
+            "runtime": {"ready": self.runtime.is_some(), "version": self.runtime_version,
+                        "installing": self.installing},
             "in_flight": counts.total(),
             "deployments": self
                 .deployments
@@ -188,7 +192,9 @@ impl Snapshot {
     /// The service the POM draws next to this machine (`host.services`).
     pub fn service(&self, counts: &Counts) -> Value {
         let phases: Vec<Phase> = self.deployments.values().map(|d| d.phase).collect();
-        let (status, detail) = if self.runtime.is_none() {
+        let (status, detail) = if let (None, Some(installing)) = (&self.runtime, &self.installing) {
+            ("installing", installing.clone())
+        } else if self.runtime.is_none() {
             (
                 "waiting",
                 format!("no {} runtime on this machine", crate::PLUGIN_CODE),
@@ -277,6 +283,7 @@ impl Audio {
             shared: Arc::clone(&shared),
             orders: receiver,
             servers: BTreeMap::new(),
+            install: None,
         };
         let manager = thread::Builder::new()
             .name(format!("pom-plugin-{}-audio", crate::PLUGIN_CODE))
@@ -555,6 +562,14 @@ fn stop_stale(pid_file: &Path, program: &Path) {
 }
 
 /// What the manager keeps for one deployment.
+enum Install {
+    Running(JoinHandle<Result<PathBuf, String>>),
+    Failed(Instant),
+}
+
+/// How long a failed runtime download waits before the next attempt.
+const INSTALL_RETRY: Duration = Duration::from_secs(300);
+
 struct Server {
     request: ServeRequest,
     group: Option<Group>,
@@ -568,6 +583,9 @@ struct Server {
 }
 
 struct Manager {
+    /// The download of the pinned runtime: running, or failed at that time
+    /// (tried again after `INSTALL_RETRY`).
+    install: Option<Install>,
     base: PathBuf,
     run: PathBuf,
     shared: Arc<Mutex<Snapshot>>,
@@ -603,14 +621,74 @@ impl Manager {
         }
     }
 
-    fn find_runtime(&self) -> Option<PathBuf> {
-        let runtime = launch::find_runtime(&self.base);
+    fn find_runtime(&mut self) -> Option<PathBuf> {
+        let flavor = crate::runtime::Flavor::for_this_machine();
+        let runtime = launch::find_runtime(&self.base)
+            .or_else(|| crate::runtime::installed(&self.base, flavor));
+        if runtime.is_none() {
+            self.install_runtime(flavor);
+        }
         let version = runtime.as_deref().and_then(launch::runtime_version);
         self.update(|snapshot| {
             snapshot.runtime = runtime.clone();
             snapshot.runtime_version = version;
         });
         runtime
+    }
+
+    /// Starts the download of the pinned runtime on a thread of its own, or
+    /// collects the one that finished.
+    fn install_runtime(&mut self, flavor: crate::runtime::Flavor) {
+        if !crate::runtime::has_release(flavor) {
+            return;
+        }
+        match self.install.take() {
+            Some(Install::Running(handle)) if !handle.is_finished() => {
+                self.install = Some(Install::Running(handle));
+            }
+            Some(Install::Running(handle)) => {
+                let result = handle
+                    .join()
+                    .unwrap_or_else(|_| Err("the download stopped".into()));
+                match result {
+                    Ok(dir) => {
+                        self.append_log(&format!("runtime installed in {}", dir.display()));
+                        self.update(|snapshot| snapshot.installing = None);
+                    }
+                    Err(error) => {
+                        self.append_log(&format!("runtime download failed: {error}"));
+                        self.update(|snapshot| {
+                            snapshot.installing = Some(format!("runtime download failed: {error}"))
+                        });
+                        self.install = Some(Install::Failed(Instant::now()));
+                    }
+                }
+            }
+            Some(Install::Failed(at)) if at.elapsed() < INSTALL_RETRY => {
+                self.install = Some(Install::Failed(at));
+            }
+            _ => {
+                self.append_log("downloading the Whisper runtime");
+                self.update(|snapshot| {
+                    snapshot.installing = Some("downloading the runtime".into())
+                });
+                let (base, shared) = (self.base.clone(), Arc::clone(&self.shared));
+                let handle = thread::Builder::new()
+                    .name(format!("pom-plugin-{}-install", crate::PLUGIN_CODE))
+                    .spawn(move || {
+                        crate::runtime::install(&base, flavor, &|read, total| {
+                            let percent = (read * 100).checked_div(total).unwrap_or(0);
+                            shared
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .installing = Some(format!("downloading the runtime {percent}%"));
+                        })
+                    });
+                if let Ok(handle) = handle {
+                    self.install = Some(Install::Running(handle));
+                }
+            }
+        }
     }
 
     fn persist(&self) {
@@ -637,6 +715,10 @@ impl Manager {
                     return;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
+            }
+            if self.install.is_some() {
+                // Collects a finished download even with nothing served.
+                self.find_runtime();
             }
             self.poll();
         }
@@ -705,6 +787,18 @@ impl Manager {
 
     fn launch(&mut self, deploy_id: &str) {
         let Some(runtime) = self.find_runtime() else {
+            if matches!(self.install, Some(Install::Running(_))) {
+                // The deployment starts once the download is done.
+                if let Some(server) = self.servers.get_mut(deploy_id) {
+                    server.restart_at = Some(Instant::now() + Duration::from_secs(5));
+                }
+                return self.set_phase(
+                    deploy_id,
+                    Phase::Loading,
+                    Some("waiting for the Whisper runtime download".into()),
+                    None,
+                );
+            }
             return self.fail(
                 deploy_id,
                 format!(

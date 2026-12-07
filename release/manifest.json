@@ -6,7 +6,7 @@
     "whisper.core"
   ],
   "sandbox": {
-    "network": "loopback",
+    "network": "internet",
     "listen": "loopback",
     "gpu": true
   }

@@ -21,6 +21,7 @@ mod bridge;
 mod context;
 mod http;
 pub mod launch;
+pub mod runtime;
 mod settings;
 
 use context::Context;

@@ -1,5 +1,11 @@
 name: Publish plugin release
 
+# One library per selected platform, pinned to that platform's Whisper
+# runtimes (GPU and CPU), which go to the release beside it:
+#   linux-x86_64    .so   CUDA (built) and CPU (official) runtimes
+#   windows-x86_64  .dll  CUDA and CPU runtimes (official)
+# The runtimes come from the release `whisper-runtime` (runtime.yml); with
+# "build_runtime" this run brings them up to date first. macOS comes later.
 on:
   workflow_dispatch:
     inputs:
@@ -9,14 +15,6 @@ on:
         default: false
       version_linux:
         description: Linux version tag, for example v0.1.0
-        type: string
-        default: ''
-      macos:
-        description: Release macOS arm64
-        type: boolean
-        default: false
-      version_macos:
-        description: macOS version tag, for example v0.1.0
         type: string
         default: ''
       windows:
@@ -31,9 +29,13 @@ on:
         description: Mark the GitHub release as a prerelease
         type: boolean
         default: true
+      build_runtime:
+        description: Bring the Whisper runtimes up to date first (else the whisper-runtime release as it is)
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   plan:
@@ -50,15 +52,21 @@ jobs:
         run: echo "matrix=$(./scripts/ci-plan.sh)" >> "$GITHUB_OUTPUT"
         env:
           RELEASE_LINUX: ${{ inputs.linux }}
-          RELEASE_MACOS: ${{ inputs.macos }}
+          RELEASE_MACOS: 'false'
           RELEASE_WINDOWS: ${{ inputs.windows }}
           VERSION_LINUX: ${{ inputs.version_linux }}
-          VERSION_MACOS: ${{ inputs.version_macos }}
           VERSION_WINDOWS: ${{ inputs.version_windows }}
+
+  runtime:
+    name: Whisper runtimes
+    needs: plan
+    if: ${{ inputs.build_runtime }}
+    uses: ./.github/workflows/runtime.yml
 
   build:
     name: Build ${{ matrix.name }} ${{ matrix.version }}
-    needs: plan
+    needs: [plan, runtime]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.runtime.result == 'success' || needs.runtime.result == 'skipped') }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -76,12 +84,28 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      - name: Take the runtimes
+        shell: bash
+        run: |
+          gh release download whisper-runtime --repo "$GITHUB_REPOSITORY" --dir runtimes \
+            --pattern "whisper-runtime-cuda-${PLATFORM}.tar.gz" --pattern "whisper-runtime-cpu-${PLATFORM}.tar.gz" \
+            || { echo 'no runtimes in whisper-runtime: run "Build Whisper runtime" first, or this one with build_runtime' >&2; exit 1; }
+          for backend in cuda cpu; do
+            asset="runtimes/whisper-runtime-${backend}-${PLATFORM}.tar.gz"
+            [[ -f "$asset" ]] || { echo "whisper-runtime has no $(basename "$asset")" >&2; exit 1; }
+            echo "$(basename "$asset"): $(tar -xzOf "$asset" runtime/RUNTIME.json | tr -d '\n')"
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
       - name: Build and package
         shell: bash
-        run: ./scripts/package.sh --platform "$PLATFORM" --version "${RELEASE_TAG#v}"
+        run: ./scripts/package.sh --platform "$PLATFORM" --version "${RELEASE_TAG#v}" --repository "$GITHUB_REPOSITORY"
         env:
           PLATFORM: ${{ matrix.platform }}
           RELEASE_TAG: ${{ matrix.version }}
+          WHISPER_RUNTIME_ARCHIVE: runtimes/whisper-runtime-cuda-${{ matrix.platform }}.tar.gz
+          WHISPER_RUNTIME_CPU_ARCHIVE: runtimes/whisper-runtime-cpu-${{ matrix.platform }}.tar.gz
       - name: Test
         shell: bash
         run: cargo test --locked
@@ -94,6 +118,7 @@ jobs:
             dist-release/pom-plugin-whisper.cpp-${{ matrix.platform }}.${{ matrix.ext }}
             dist-release/pom-plugin-whisper.cpp-${{ matrix.platform }}.metadata.json
             dist-release/pom-plugin-${{ matrix.platform }}.json
+            dist-release/whisper-runtime-*-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
           # Os pacotes só passam entre as etapas; a release guarda os definitivos.
           retention-days: 1
