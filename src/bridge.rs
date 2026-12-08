@@ -276,6 +276,9 @@ pub fn multipart(options: &Options, audio: &[u8], ext: &str) -> (String, Vec<u8>
         ("translate", options.translate.to_string()),
         ("language", options.language.clone()),
         ("token_timestamps", options.words.to_string()),
+        // Silence and noise made Whisper write captions ("[MÚSICA DE
+        // FUNDO]", "(risos)"); suppressing non-speech tokens stops most.
+        ("suppress_nst", "true".into()),
     ];
     if let Some(prompt) = &options.prompt {
         fields.push(("prompt", prompt.clone()));
@@ -301,6 +304,39 @@ pub fn multipart(options: &Options, audio: &[u8], ext: &str) -> (String, Vec<u8>
     (boundary, body)
 }
 
+/// Text without the captions Whisper writes for what is not speech (`[MÚSICA
+/// DE FUNDO]`, `[BLANK_AUDIO]`, `(risos)`, `*suspiro*`, `♪`), whitespace
+/// collapsed. A caption is a whole bracketed span; words around it stay.
+pub fn without_captions(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut closing: Option<char> = None;
+    for c in text.chars() {
+        match closing {
+            Some(end) if c == end => closing = None,
+            Some(_) => {}
+            None => match c {
+                '[' => closing = Some(']'),
+                '(' => closing = Some(')'),
+                '♪' | '♫' => {}
+                _ => out.push(c),
+            },
+        }
+    }
+    // An unclosed bracket drops the rest: Whisper cut the caption short.
+    let words: Vec<&str> = out.split_whitespace().collect();
+    // `*suspiro*` alone, or a lone punctuation mark left by a caption.
+    let words: Vec<&str> = words
+        .into_iter()
+        .filter(|w| !(w.len() > 2 && w.starts_with('*') && w.ends_with('*')))
+        .collect();
+    let joined = words.join(" ");
+    if joined.chars().all(|c| !c.is_alphanumeric()) {
+        String::new()
+    } else {
+        joined
+    }
+}
+
 /// whisper-server's `verbose_json` as the bridge's lines.
 pub fn answer_lines(answer: &Value, options: &Options, total: Duration) -> Vec<Value> {
     let mut lines = Vec::new();
@@ -310,11 +346,15 @@ pub fn answer_lines(answer: &Value, options: &Options, total: Duration) -> Vec<V
         .flatten()
         .enumerate()
     {
+        let text = segment["text"].as_str().unwrap_or_default();
+        if without_captions(text).is_empty() {
+            continue;
+        }
         let mut line = json!({
             "id": segment["id"].as_u64().unwrap_or(index as u64),
             "start": segment["start"],
             "end": segment["end"],
-            "text": segment["text"].as_str().unwrap_or_default(),
+            "text": text,
         });
         if options.words {
             if let Some(words) = segment["words"].as_array() {
@@ -333,12 +373,7 @@ pub fn answer_lines(answer: &Value, options: &Options, total: Duration) -> Vec<V
     }
     // Whitespace collapsed to one space: the server's `text` breaks lines
     // between segments.
-    let text = answer["text"]
-        .as_str()
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let text = without_captions(answer["text"].as_str().unwrap_or_default());
     lines.push(json!({"done": {
         "task": if options.translate { "translate" } else { "transcribe" },
         "language": answer["language"],
@@ -622,5 +657,34 @@ mod tests {
         let mut answer = String::new();
         let _ = stream.read_to_string(&mut answer);
         assert!(answer.starts_with("HTTP/1.1 413"));
+    }
+
+    #[test]
+    fn captions_for_what_is_not_speech_are_dropped() {
+        assert_eq!(without_captions(" [MÚSICA DE FUNDO]"), "");
+        assert_eq!(without_captions("[BLANK_AUDIO]\n"), "");
+        assert_eq!(without_captions(" (risos) ♪ ♪ "), "");
+        assert_eq!(without_captions(" *suspiro* ."), "");
+        assert_eq!(
+            without_captions(" Jarvis, [música] que horas são?"),
+            "Jarvis, que horas são?"
+        );
+        assert_eq!(
+            without_captions(" Olá mundo.\n Tudo bem? "),
+            "Olá mundo. Tudo bem?"
+        );
+        assert_eq!(without_captions("3 * 4"), "3 * 4");
+    }
+
+    #[test]
+    fn a_caption_segment_is_not_a_line() {
+        let answer = json!({"language": "pt", "duration": 2.0, "text": " [MÚSICA DE FUNDO]\n Oi.",
+            "segments": [{"id": 0, "start": 0.0, "end": 1.0, "text": " [MÚSICA DE FUNDO]"},
+                         {"id": 1, "start": 1.0, "end": 2.0, "text": " Oi."}]});
+        let options = Options::from_query(&query(&[("deploy_id", "d")])).unwrap();
+        let lines = answer_lines(&answer, &options, Duration::from_millis(5));
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["seg"]["text"], " Oi.");
+        assert_eq!(lines[1]["done"]["text"], "Oi.");
     }
 }

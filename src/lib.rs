@@ -121,7 +121,9 @@ impl Plugin {
                 })
             }
             "audio.release" => {
-                let deploy_id = audio_args(request)["deploy_id"].as_str().unwrap_or_default();
+                let deploy_id = audio_args(request)["deploy_id"]
+                    .as_str()
+                    .unwrap_or_default();
                 self.audio()?.release(deploy_id)?;
                 Ok(json!({"status": "accepted"}))
             }

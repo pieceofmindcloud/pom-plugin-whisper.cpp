@@ -93,7 +93,7 @@ entra um decodificador Opus depois.
 | `src/launch.rs` | linha de comando: `--host 127.0.0.1 --port P -m <modelo> -t <threads> -fa|-nfa [-bs N] [-ng]`; GPU: primeira de `gpu_devices`/`gpus` → `CUDA_VISIBLE_DEVICES` (nvidia) ou `HIP_VISIBLE_DEVICES` (amd); health = `GET /` (o servidor só escuta depois de carregar o modelo) |
 | `src/settings.rs` | `threads` (1..64, padrão 4), `flash_attn` (padrão sim), `beam_size` (1..8), `use_gpu` (padrão sim) |
 | `src/audio.rs` (era `engine.rs`) | `ServeRequest`, thread gerente com `HashMap<deploy_id, Instância>`, grupos de processo, PID por deployment (`run/<id>.pid`), log comum `run/engine.log`, `served.json`, serviço e status |
-| `src/bridge.rs` | `/pom/transcribe`: valida, reconhece o formato, monta o multipart, chama `/inference` com `response_format=verbose_json` e `no_language_probabilities=true`, converte em NDJSON; `in_flight` total e por deployment |
+| `src/bridge.rs` | `/pom/transcribe`: valida, reconhece o formato, monta o multipart, chama `/inference` com `response_format=verbose_json`, `no_language_probabilities=true` e `suppress_nst=true`, converte em NDJSON sem as legendas de não-fala (`without_captions`: `[MÚSICA DE FUNDO]`, `(risos)`, `♪`; um segmento só de legenda some); `in_flight` total e por deployment |
 | `src/http.rs` | `MAX_BODY` 64 MiB; resto igual |
 | `src/lib.rs` | `audio.*`, `host.services`, `rpc.status`, `rpc.logs` |
 | `ui/src/screens/Main.tsx` | runtime + tabela de deployments + log no terminal do POM |
