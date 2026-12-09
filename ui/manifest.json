@@ -1,7 +1,8 @@
 {
   "schema": "pom-plugin-ui/v1",
   "plugin_code": "whisper",
-  "lifecycle": "on_demand",
+  "lifecycle": "resident",
+  "surface": "service",
   "icon_image": "ui/icon.png",
   "description": {
     "en": "Speech to text with whisper.cpp: serves Whisper models to the POM network.",

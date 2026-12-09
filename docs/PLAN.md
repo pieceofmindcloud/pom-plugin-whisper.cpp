@@ -109,7 +109,7 @@ partes de engine do overlay de `pom-inference-engine` adaptadas:
 | `src/bridge.rs` | rota loopback `POST /pom/transcribe` (token): recebe áudio + opções, converte para WAV 16 kHz mono se preciso, chama o `/inference` do whisper-server, devolve NDJSON (`{"seg": {start,end,text}}`, `{"p": [...]}`, `{"done": {language, duration_s, timings}}`, `{"error"}`) |
 | `host.services` | `kind: "audio"`, `status`, `version`, `models`, `in_flight`, `logs: true` |
 | `rpc.logs` + tela | log do whisper-server pelo terminal do POM (`hostTerminal()`) |
-| `ui/manifest.json` | `lifecycle: on_demand`, uma entrada de menu "Whisper" (`/main`: status, deployments e comandos de voz) |
+| `ui/manifest.json` | `lifecycle: resident` + `surface: "service"` (serviço sempre ativo, sem ícone no dock; janela de configurações via engrenagem), uma entrada de menu "Whisper" (`/main`: status, deployments e comandos de voz) |
 | testes | contrato, servidor mock (`mock-openai-server.py` adaptado), `verify-engine-plugin.py` adaptado para `audio.*` |
 
 **Decodificação de áudio:** o whisper-server aceita WAV e, com `--convert`,
