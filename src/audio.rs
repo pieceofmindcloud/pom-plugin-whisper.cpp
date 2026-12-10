@@ -915,10 +915,11 @@ mod tests {
 
     #[test]
     fn a_serve_request_is_read_with_safe_defaults() {
-        let request =
-            ServeRequest::from_json(&json!({"deploy_id": "a1", "model_path": "/m/ggml-base.bin",
-                "settings": {"threads": 2, "evil": "--rm"}}))
-            .unwrap();
+        let request = ServeRequest::from_json(
+            &json!({"deploy_id": "a1", "model_path": crate::test_abs("/m/ggml-base.bin"),
+                "settings": {"threads": 2, "evil": "--rm"}}),
+        )
+        .unwrap();
         assert_eq!(request.name, "a1");
         assert!(request.gpus.is_empty());
         assert_eq!(request.settings.len(), 1);
@@ -930,7 +931,10 @@ mod tests {
         );
         for bad in ["", "../x", ".hidden", "a/b", "a b"] {
             assert!(
-                ServeRequest::from_json(&json!({"deploy_id": bad, "model_path": "/m"})).is_err(),
+                ServeRequest::from_json(
+                    &json!({"deploy_id": bad, "model_path": crate::test_abs("/m")})
+                )
+                .is_err(),
                 "{bad}"
             );
         }
@@ -940,9 +944,10 @@ mod tests {
 
     #[test]
     fn a_model_that_is_not_here_is_refused_before_it_starts() {
-        let request =
-            ServeRequest::from_json(&json!({"deploy_id": "a", "model_path": "/nowhere/m.bin"}))
-                .unwrap();
+        let request = ServeRequest::from_json(
+            &json!({"deploy_id": "a", "model_path": crate::test_abs("/nowhere/m.bin")}),
+        )
+        .unwrap();
         assert!(request.check().unwrap_err().contains("not on this machine"));
     }
 
@@ -957,7 +962,7 @@ mod tests {
         snapshot.runtime = Some(PathBuf::from("/rt"));
         assert_eq!(snapshot.service(&counts)["status"], "ready");
         let request = ServeRequest::from_json(
-            &json!({"deploy_id": "d", "name": "whisper-turbo", "model_path": "/m/ggml-turbo.bin"}),
+            &json!({"deploy_id": "d", "name": "whisper-turbo", "model_path": crate::test_abs("/m/ggml-turbo.bin")}),
         )
         .unwrap();
         snapshot.deployments.insert(
@@ -981,8 +986,10 @@ mod tests {
     #[test]
     fn served_deployments_are_kept_across_restarts() {
         let base = temp_dir("served");
-        let request =
-            ServeRequest::from_json(&json!({"deploy_id": "d", "model_path": "/m.bin"})).unwrap();
+        let request = ServeRequest::from_json(
+            &json!({"deploy_id": "d", "model_path": crate::test_abs("/m.bin")}),
+        )
+        .unwrap();
         write_served(&base, &[&request]);
         assert_eq!(read_served(&base), vec![request]);
         write_served(&base, &[]);
