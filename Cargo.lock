@@ -328,6 +328,7 @@ name = "pom-plugin-whisper-cpp"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "getrandom",
  "serde_json",
  "sha2",
  "tar",

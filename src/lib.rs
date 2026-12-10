@@ -25,6 +25,16 @@ pub mod runtime;
 mod settings;
 mod voice;
 
+/// An absolute path for tests: `/x` is not absolute on Windows.
+#[cfg(test)]
+pub(crate) fn test_abs(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{path}")
+    } else {
+        path.to_string()
+    }
+}
+
 use context::Context;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -371,14 +381,17 @@ mod tests {
             .query(&json!({
                 "operation": "host.configure",
                 "gateway": {"openai_base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-secret"},
-                "workspace_root": "/data/workspace"
+                "workspace_root": crate::test_abs("/data/workspace")
             }))
             .unwrap();
         let status = plugin.query(&json!({"operation": "rpc.status"})).unwrap();
         assert_eq!(status["context"]["gateway"], true);
         assert_eq!(
             status["workspace_state"],
-            format!("/data/workspace/.{PLUGIN_CODE}")
+            std::path::Path::new(&crate::test_abs("/data/workspace"))
+                .join(format!(".{PLUGIN_CODE}"))
+                .display()
+                .to_string()
         );
         assert!(!status.to_string().contains("sk-secret"));
     }

@@ -140,13 +140,18 @@ mod tests {
 
     #[test]
     fn the_server_listens_on_loopback_with_the_model_and_no_secret() {
-        let serve = request(json!({"deploy_id": "d1", "model_path": "/models/ggml-base.bin"}));
+        let serve = request(
+            json!({"deploy_id": "d1", "model_path": crate::test_abs("/models/ggml-base.bin")}),
+        );
         let launch = command(Path::new("/rt"), &serve, 4242);
         let args = launch.args.join(" ");
         assert!(args.contains("--host 127.0.0.1 --port 4242"));
-        assert!(args.contains("--model /models/ggml-base.bin"));
+        assert!(args.contains(&format!(
+            "--model {}",
+            crate::test_abs("/models/ggml-base.bin")
+        )));
         assert!(args.contains("--threads 4 --flash-attn"));
-        assert_eq!(launch.program, Path::new("/rt/bin/server"));
+        assert_eq!(launch.program, server_program(Path::new("/rt")));
         assert_eq!(launch.health_path, "/");
         assert!(!args.contains("key") && !args.contains("token"));
     }
@@ -158,23 +163,23 @@ mod tests {
             {"index": 1, "vendor": "amd", "ordinal": 0}
         ]);
         let amd = request(
-            json!({"deploy_id": "d", "model_path": "/m.bin", "gpus": [1], "gpu_devices": devices}),
+            json!({"deploy_id": "d", "model_path": crate::test_abs("/m.bin"), "gpus": [1], "gpu_devices": devices}),
         );
         let env = command(Path::new("/rt"), &amd, 1).env;
         assert!(env.contains(&("HIP_VISIBLE_DEVICES".into(), "0".into())));
         let nvidia = request(
-            json!({"deploy_id": "d", "model_path": "/m.bin", "gpus": [0, 1], "gpu_devices": devices}),
+            json!({"deploy_id": "d", "model_path": crate::test_abs("/m.bin"), "gpus": [0, 1], "gpu_devices": devices}),
         );
         let env = command(Path::new("/rt"), &nvidia, 1).env;
         assert!(env.contains(&("CUDA_VISIBLE_DEVICES".into(), "0".into())));
-        let none = request(json!({"deploy_id": "d", "model_path": "/m.bin"}));
+        let none = request(json!({"deploy_id": "d", "model_path": crate::test_abs("/m.bin")}));
         assert_eq!(command(Path::new("/rt"), &none, 1).env.len(), 1);
     }
 
     #[test]
     fn settings_map_to_flags_and_cpu_only_drops_the_gpu() {
         let serve = request(
-            json!({"deploy_id": "d", "model_path": "/m.bin", "gpus": [0],
+            json!({"deploy_id": "d", "model_path": crate::test_abs("/m.bin"), "gpus": [0],
             "settings": {"threads": 8, "flash_attn": false, "beam_size": 5, "use_gpu": false}}),
         );
         let launch = command(Path::new("/rt"), &serve, 1);
