@@ -126,6 +126,8 @@ jobs:
   release:
     name: Release ${{ matrix.name }} ${{ matrix.version }}
     needs: [plan, build]
+    # A skipped runtime job upstream would skip this one under the implicit success().
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -149,7 +151,7 @@ jobs:
     name: License server ${{ matrix.name }} ${{ matrix.version }}
     needs: [plan, release]
     # Prereleases stay on GitHub only.
-    if: ${{ !inputs.prerelease }}
+    if: ${{ !cancelled() && needs.release.result == 'success' && !inputs.prerelease }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
