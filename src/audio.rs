@@ -283,7 +283,7 @@ impl Audio {
             shared: Arc::clone(&shared),
             orders: receiver,
             servers: BTreeMap::new(),
-            install: None,
+            installs: BTreeMap::new(),
         };
         let manager = thread::Builder::new()
             .name(format!("pom-plugin-{}-audio", crate::PLUGIN_CODE))
@@ -583,9 +583,9 @@ struct Server {
 }
 
 struct Manager {
-    /// The download of the pinned runtime: running, or failed at that time
+    /// The download of each pinned runtime: running, or failed at that time
     /// (tried again after `INSTALL_RETRY`).
-    install: Option<Install>,
+    installs: BTreeMap<crate::runtime::Flavor, Install>,
     base: PathBuf,
     run: PathBuf,
     shared: Arc<Mutex<Snapshot>>,
@@ -621,9 +621,9 @@ impl Manager {
         }
     }
 
-    fn find_runtime(&mut self) -> Option<PathBuf> {
-        let flavor = crate::runtime::Flavor::for_this_machine();
-        let runtime = launch::find_runtime(&self.base)
+    fn find_runtime(&mut self, flavor: crate::runtime::Flavor) -> Option<PathBuf> {
+        let hip = flavor == crate::runtime::Flavor::Hip;
+        let runtime = launch::find_runtime(&self.base, hip)
             .or_else(|| crate::runtime::installed(&self.base, flavor));
         if runtime.is_none() {
             self.install_runtime(flavor);
@@ -642,9 +642,9 @@ impl Manager {
         if !crate::runtime::has_release(flavor) {
             return;
         }
-        match self.install.take() {
+        match self.installs.remove(&flavor) {
             Some(Install::Running(handle)) if !handle.is_finished() => {
-                self.install = Some(Install::Running(handle));
+                self.installs.insert(flavor, Install::Running(handle));
             }
             Some(Install::Running(handle)) => {
                 let result = handle
@@ -660,12 +660,13 @@ impl Manager {
                         self.update(|snapshot| {
                             snapshot.installing = Some(format!("runtime download failed: {error}"))
                         });
-                        self.install = Some(Install::Failed(Instant::now()));
+                        self.installs
+                            .insert(flavor, Install::Failed(Instant::now()));
                     }
                 }
             }
             Some(Install::Failed(at)) if at.elapsed() < INSTALL_RETRY => {
-                self.install = Some(Install::Failed(at));
+                self.installs.insert(flavor, Install::Failed(at));
             }
             _ => {
                 self.append_log("downloading the Whisper runtime");
@@ -685,7 +686,7 @@ impl Manager {
                         })
                     });
                 if let Ok(handle) = handle {
-                    self.install = Some(Install::Running(handle));
+                    self.installs.insert(flavor, Install::Running(handle));
                 }
             }
         }
@@ -701,7 +702,7 @@ impl Manager {
     }
 
     fn run(mut self) {
-        self.find_runtime();
+        self.find_runtime(crate::runtime::Flavor::for_this_machine());
         loop {
             match self.orders.recv_timeout(POLL) {
                 Ok(Order::Serve(request)) => self.serve(*request),
@@ -716,9 +717,10 @@ impl Manager {
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            if self.install.is_some() {
-                // Collects a finished download even with nothing served.
-                self.find_runtime();
+            // Collects a finished download even with nothing served.
+            let pending: Vec<_> = self.installs.keys().copied().collect();
+            for flavor in pending {
+                self.find_runtime(flavor);
             }
             self.poll();
         }
@@ -786,8 +788,15 @@ impl Manager {
     }
 
     fn launch(&mut self, deploy_id: &str) {
-        let Some(runtime) = self.find_runtime() else {
-            if matches!(self.install, Some(Install::Running(_))) {
+        let Some(request) = self.servers.get(deploy_id).map(|s| s.request.clone()) else {
+            return;
+        };
+        // An AMD card needs the HIP runtime: the CUDA one would load on the
+        // default NVIDIA card instead (and run out of its memory).
+        let hip = launch::wants_hip(&request);
+        let flavor = crate::runtime::Flavor::for_deployment(hip);
+        let Some(runtime) = self.find_runtime(flavor) else {
+            if matches!(self.installs.get(&flavor), Some(Install::Running(_))) {
                 // The deployment starts once the download is done.
                 if let Some(server) = self.servers.get_mut(deploy_id) {
                     server.restart_at = Some(Instant::now() + Duration::from_secs(5));
@@ -801,15 +810,20 @@ impl Manager {
             }
             return self.fail(
                 deploy_id,
-                format!(
-                    "no {} runtime: build it (scripts/build-runtime.sh) or set {}",
-                    crate::PLUGIN_CODE,
-                    launch::RUNTIME_ENV
-                ),
+                if hip {
+                    format!(
+                        "this {} build has no runtime for AMD cards: build it (scripts/build-runtime.sh --hip) or set {}; or deploy on another card or the CPU",
+                        crate::PLUGIN_CODE,
+                        launch::RUNTIME_HIP_ENV
+                    )
+                } else {
+                    format!(
+                        "no {} runtime: build it (scripts/build-runtime.sh) or set {}",
+                        crate::PLUGIN_CODE,
+                        launch::RUNTIME_ENV
+                    )
+                },
             );
-        };
-        let Some(request) = self.servers.get(deploy_id).map(|s| s.request.clone()) else {
-            return;
         };
         if let Err(error) = request.check() {
             return self.fail(deploy_id, error);

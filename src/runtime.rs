@@ -4,9 +4,10 @@
 //! then unpacked. A development build pins nothing and reads a runtime built
 //! by hand (`launch::find_runtime`).
 //!
-//! Two runtimes per platform: the GPU one (CUDA on Linux and Windows, Metal
-//! on macOS) and a CPU one (Linux and Windows) for a machine without an
-//! NVIDIA driver. The archive holds one `runtime/` folder with the layout of
+//! Up to three runtimes per platform: the GPU one (CUDA on Linux and Windows,
+//! Metal on macOS), a CPU one (Linux and Windows) for a machine without an
+//! NVIDIA driver, and the AMD one (HIP, Linux) for a deployment on an AMD
+//! card. The archive holds one `runtime/` folder with the layout of
 //! `scripts/build-runtime.sh` (`bin/server`, `lib/`, `RUNTIME.json`).
 
 use sha2::{Digest, Sha256};
@@ -16,12 +17,14 @@ use std::path::{Path, PathBuf};
 include!(concat!(env!("OUT_DIR"), "/runtime_release.rs"));
 
 /// Which pinned runtime a machine takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Flavor {
     /// CUDA on Linux and Windows, Metal on macOS.
     Gpu,
     /// No GPU driver (Linux and Windows).
     Cpu,
+    /// An AMD card (HIP, Linux), with the ROCm libraries it needs.
+    Hip,
 }
 
 impl Flavor {
@@ -29,6 +32,16 @@ impl Flavor {
         match self {
             Flavor::Gpu => (RUNTIME_URL, RUNTIME_SHA256, RUNTIME_SIZE),
             Flavor::Cpu => (RUNTIME_CPU_URL, RUNTIME_CPU_SHA256, RUNTIME_CPU_SIZE),
+            Flavor::Hip => (RUNTIME_HIP_URL, RUNTIME_HIP_SHA256, RUNTIME_HIP_SIZE),
+        }
+    }
+
+    /// The flavor one deployment runs on: HIP on an AMD card, else this machine's.
+    pub fn for_deployment(hip: bool) -> Self {
+        if hip {
+            Flavor::Hip
+        } else {
+            Flavor::for_this_machine()
         }
     }
 

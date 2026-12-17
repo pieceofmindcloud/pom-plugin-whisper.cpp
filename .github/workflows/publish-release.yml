@@ -95,6 +95,14 @@ jobs:
             [[ -f "$asset" ]] || { echo "whisper-runtime has no $(basename "$asset")" >&2; exit 1; }
             echo "$(basename "$asset"): $(tar -xzOf "$asset" runtime/RUNTIME.json | tr -d '\n')"
           done
+          # AMD cards (Linux): pinned when whisper-runtime has it; without it an AMD
+          # deployment asks for another card or the CPU.
+          hip="runtimes/whisper-runtime-hip-${PLATFORM}.tar.gz"
+          if gh release download whisper-runtime --repo "$GITHUB_REPOSITORY" --dir runtimes \
+              --pattern "$(basename "$hip")" 2>/dev/null && [[ -f "$hip" ]]; then
+            echo "$(basename "$hip"): $(tar -xzOf "$hip" runtime/RUNTIME.json | tr -d '\n')"
+            echo "WHISPER_RUNTIME_HIP_ARCHIVE=$hip" >> "$GITHUB_ENV"
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}

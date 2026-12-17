@@ -6,7 +6,8 @@ platform=""
 version=""
 output="${root}/dist-release"
 repository="${WHISPER_PLUGIN_REPOSITORY:-pieceofmindcloud/pom-plugin-whisper.cpp}"
-# WHISPER_RUNTIME_ARCHIVE (GPU) and WHISPER_RUNTIME_CPU_ARCHIVE (CPU): runtime
+# WHISPER_RUNTIME_ARCHIVE (GPU), WHISPER_RUNTIME_CPU_ARCHIVE (CPU) and
+# WHISPER_RUNTIME_HIP_ARCHIVE (AMD cards, Linux; optional): runtime
 # archives built beforehand (scripts/build-runtime.sh --archive). Each is pinned
 # into the library by size and SHA-256, at the URL it gets in the release
 # v<version> of the repository, where it goes beside the library. Without them
@@ -67,6 +68,7 @@ pin_runtime() { # <prefix> <archive>
 }
 pin_runtime WHISPER_RUNTIME "${WHISPER_RUNTIME_ARCHIVE:-}"
 pin_runtime WHISPER_RUNTIME_CPU "${WHISPER_RUNTIME_CPU_ARCHIVE:-}"
+pin_runtime WHISPER_RUNTIME_HIP "${WHISPER_RUNTIME_HIP_ARCHIVE:-}"
 
 build_output="$("$root/scripts/build.sh" --platform "$platform" --output "$output")"
 artifact="$(printf '%s\n' "$build_output" | sed -n 's/^artifact=//p')"

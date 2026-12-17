@@ -35,13 +35,15 @@ fn ui_dist(root: &Path) -> PathBuf {
 }
 
 /// The runtimes a release pins (`scripts/package.sh` exports
-/// `WHISPER_RUNTIME_*` for the GPU one and `WHISPER_RUNTIME_CPU_*` for the CPU
-/// one); a development build pins none.
+/// `WHISPER_RUNTIME_*` for the GPU one, `WHISPER_RUNTIME_CPU_*` for the CPU
+/// one and `WHISPER_RUNTIME_HIP_*` for the AMD one); a development build pins
+/// none.
 fn runtime_release() -> String {
     let mut out = String::new();
     for (prefix, constant) in [
         ("WHISPER_RUNTIME", "RUNTIME"),
         ("WHISPER_RUNTIME_CPU", "RUNTIME_CPU"),
+        ("WHISPER_RUNTIME_HIP", "RUNTIME_HIP"),
     ] {
         for key in ["URL", "SHA256", "SIZE"] {
             println!("cargo:rerun-if-env-changed={prefix}_{key}");

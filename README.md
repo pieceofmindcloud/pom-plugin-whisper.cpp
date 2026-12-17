@@ -43,13 +43,18 @@ Windows today; macOS later.
 |---|---|
 | Linux CPU, Windows CPU, Windows CUDA (12.4) | the official whisper.cpp binaries of `ENGINE_RELEASE`, verified by GitHub's digest and repackaged (`scripts/fetch-official-runtime.sh`) |
 | Linux CUDA | no official binary: built from `ENGINE_COMMIT` (`scripts/build-runtime.sh --archive`, NVIDIA's devel image, Turing to Blackwell) |
+| Linux HIP (AMD cards) | built from `ENGINE_COMMIT` in ROCm's image (`scripts/build-runtime.sh --hip --archive`, RDNA3 and RDNA4: `gfx1100;gfx1101;gfx1102;gfx1201`), with the ROCm libraries the node lacks in its `lib/`; optional in a release |
 
 Workflows: `engine-update.yml` (daily) opens a pull request when whisper.cpp
 publishes a newer numbered build; merging it runs `runtime.yml`, which
 publishes the four runtimes to the rolling release `whisper-runtime`;
 `publish-release.yml` packages the plugin pinned to them and attaches them to
 the release. A development node keeps reading `build/runtime` of the mounted
-source (or `POM_WHISPER_RUNTIME_DIR`) and downloads nothing.
+source (or `POM_WHISPER_RUNTIME_DIR`), and `build/runtime-hip` (or
+`POM_WHISPER_RUNTIME_HIP_DIR`) for a deployment on an AMD card, and downloads
+nothing. A deployment on an AMD card always takes the HIP runtime, pinned with
+`HIP_VISIBLE_DEVICES`: without one it fails and says so, never falling back to
+the CUDA runtime (which would load on the default NVIDIA card).
 
 ## Layout
 

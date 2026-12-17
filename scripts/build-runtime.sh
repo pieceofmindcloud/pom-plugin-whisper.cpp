@@ -4,7 +4,13 @@
 # a release attaches it (pinned URL, size and SHA-256), a development node reads
 # build/runtime from the mounted source (src/launch.rs, find_runtime).
 #
-#   scripts/build-runtime.sh [--source <engine checkout>] [--archive]
+#   scripts/build-runtime.sh [--source <engine checkout>] [--archive] [--hip]
+#
+# --hip builds the AMD runtime into build/runtime-hip inside ROCm's image
+# (docker/runtime-hip.Dockerfile, ROCM_VERSION default 7.2.4, or an existing
+# image named by ROCM_IMAGE), or on the host when /opt/rocm exists.
+# AMDGPU_TARGETS picks the cards (default gfx1100;gfx1101;gfx1102;gfx1201).
+# The ROCm libraries the node lacks travel in its lib/.
 #
 # --archive also writes dist-release/whisper-runtime-<backend>-<platform>.tar.gz
 # (one runtime/ folder), the asset a release pins (scripts/package.sh) and the
@@ -25,6 +31,7 @@ while (($# > 0)); do
   case "$1" in
     --source) source_dir="$(cd "$2" && pwd -P)"; shift 2 ;;
     --archive) archive=true; shift ;;
+    --hip) export WHISPER_BACKEND=hip; shift ;;
     *) printf 'build-runtime: unknown argument %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -36,11 +43,30 @@ if [[ "$source_dir" == "$root/build/runtime-src" ]]; then
   git -C "$source_dir" fetch --quiet origin "$ENGINE_BRANCH" "$ENGINE_COMMIT"
   git -C "$source_dir" checkout --quiet --detach "$ENGINE_COMMIT"
 fi
-commit="$(git -C "$source_dir" rev-parse HEAD)"
+commit="${WHISPER_COMMIT:-$(git -C "$source_dir" rev-parse HEAD)}"
 version="${ENGINE_RELEASE:-$(git -C "$source_dir" describe --tags --exact-match 2>/dev/null || printf %s "${commit:0:12}")}"
 
+# HIP without a ROCm on the host: run this script again inside ROCm's image.
+# (whisper.cpp writes into its checkout while configuring: mounted writable.)
+if [[ "${WHISPER_BACKEND:-}" == hip && ! -d /opt/rocm && -z "${WHISPER_IN_CONTAINER:-}" ]]; then
+  image="${ROCM_IMAGE:-}"
+  if [[ -z "$image" ]]; then
+    rocm_version="${ROCM_VERSION:-7.2.4}"
+    image="pom-plugin-whisper-runtime:rocm$rocm_version"
+    docker build --progress=plain --build-arg ROCM_VERSION="$rocm_version" \
+      -f "$root/docker/runtime-hip.Dockerfile" -t "$image" "$root/docker"
+  fi
+  extra=()
+  [[ "$archive" == true ]] && extra+=(--archive)
+  exec docker run --rm --entrypoint "" --user "$(id -u):$(id -g)" -e HOME=/tmp -e WHISPER_IN_CONTAINER=1 \
+    -e WHISPER_COMMIT="$commit" -e WHISPER_BACKEND=hip -e AMDGPU_TARGETS="${AMDGPU_TARGETS:-}" \
+    -e BUILD_JOBS="${BUILD_JOBS:-}" -v "$root:/plugin" -v "$source_dir:/src" \
+    "$image" /plugin/scripts/build-runtime.sh --source /src "${extra[@]}"
+fi
+
 out="$root/build/runtime"
-staging="$root/build/runtime.new"
+[[ "${WHISPER_BACKEND:-}" == hip ]] && out="$root/build/runtime-hip"
+staging="$out.new"
 rm -rf "$staging"
 mkdir -p "$staging/bin" "$staging/lib"
 
@@ -60,7 +86,9 @@ case "$backend" in
   cuda)
     [[ -x /usr/local/cuda/bin/nvcc ]] && export PATH="/usr/local/cuda/bin:$PATH"
     flags+=(-DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF -DGGML_STATIC=ON -DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCHITECTURES:-75;80;86;89;90;120}") ;;
-  hip) flags+=(-DGGML_HIP=ON ${AMDGPU_TARGETS:+-DAMDGPU_TARGETS="$AMDGPU_TARGETS"}) ;;
+  hip)
+    flags+=(-DGGML_HIP=ON "-DAMDGPU_TARGETS=${AMDGPU_TARGETS:-gfx1100;gfx1101;gfx1102;gfx1201}"
+      -DCMAKE_C_COMPILER=/opt/rocm/bin/amdclang -DCMAKE_CXX_COMPILER=/opt/rocm/bin/amdclang++) ;;
   vulkan) flags+=(-DGGML_VULKAN=ON) ;;
   metal) flags+=(-DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON) ;;
   cpu) ;;
@@ -79,8 +107,43 @@ if [[ -n "$exe" && "$backend" == cuda ]]; then
   done
 fi
 if [[ "$backend" == hip ]]; then
-  # ROCm libraries the node image lacks travel with the server.
-  ldd "$staging/bin/server" | awk '/=> \/opt\/rocm/ {print $3}' | xargs -r -I{} cp -L {} "$staging/lib/"
+  # Every library ldd resolves and the ones HIP opens itself (libamd_comgr),
+  # with what they need in turn, but the C/C++ runtime the node image has.
+  rocm=/opt/rocm
+  skip='^(linux-vdso|ld-linux|libc\.|libm\.|libdl\.|libpthread\.|librt\.|libstdc\+\+\.|libgcc_s\.)'
+  search="$rocm/lib:$rocm/lib/llvm/lib:$rocm/lib/rocm_sysdeps/lib"
+  copy_deps() {
+    LD_LIBRARY_PATH="$search" ldd "$1" | awk '/=> \//{print $1, $3}' | while read -r name path; do
+      if [[ ! "$name" =~ $skip && ! -e "$staging/lib/$name" ]]; then
+        cp -L "$path" "$staging/lib/$name"; echo "$staging/lib/$name"
+      fi
+    done
+  }
+  pending="$(copy_deps "$staging/bin/server")"
+  for opened in libamd_comgr.so.3 libamd_comgr.so.2; do
+    found="$(find -L "$rocm/lib" -maxdepth 1 -name "$opened" | head -1)"
+    if [[ -n "$found" ]]; then cp -L "$found" "$staging/lib/$opened"; pending+=$'\n'"$staging/lib/$opened"; break; fi
+  done
+  while [[ -n "${pending//[[:space:]]/}" ]]; do
+    next=""
+    while read -r lib; do [[ -z "$lib" ]] || next+="$(copy_deps "$lib")"$'\n'; done <<< "$pending"
+    pending="$next"
+  done
+  # rocBLAS / hipBLASLt read their kernels next to their .so: only this build's cards.
+  archs="${AMDGPU_TARGETS:-gfx1100;gfx1101;gfx1102;gfx1201}"
+  for lib in rocblas hipblaslt; do
+    [[ -d "$rocm/lib/$lib/library" ]] || continue
+    mkdir -p "$staging/lib/$lib/library"
+    find -L "$rocm/lib/$lib/library" -maxdepth 1 -type f | while read -r file; do
+      name="$(basename "$file")"; keep=0
+      [[ "$name" =~ gfx[0-9a-f]+ ]] || keep=1
+      for a in ${archs//;/ }; do [[ "$name" == *"${a}"* ]] && keep=1; done
+      if ((keep)); then cp -L "$file" "$staging/lib/$lib/library/"; fi
+    done
+  done
+  if LD_LIBRARY_PATH="$staging/lib" ldd "$staging/bin/server" | grep 'not found'; then
+    echo 'build-runtime: the server has unresolved libraries' >&2; exit 1
+  fi
 fi
 # ---------------------------------------------------------------------------
 
